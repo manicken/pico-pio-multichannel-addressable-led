@@ -35,18 +35,27 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(pico-pio-multichannel-addressable-led pico-pio-multichannel-addressable-led.c )
+add_executable(pico-pio-multichannel-addressable-led
+        pico-pio-multichannel-addressable-led.c
+        fx_core.c
+        render.c
+        ws_out.c
+        link.c
+        link_frame.c
+        )
+
+# everything runs from RAM: no XIP cache misses in the render loop, and a flash write later never stops the LEDs
+pico_set_binary_type(pico-pio-multichannel-addressable-led copy_to_ram)
 
 pico_set_program_name(pico-pio-multichannel-addressable-led "pico-pio-multichannel-addressable-led")
 pico_set_program_version(pico-pio-multichannel-addressable-led "0.1")
 
 # Generate PIO header
-pico_generate_pio_header(pico-pio-multichannel-addressable-led ${CMAKE_CURRENT_LIST_DIR}/blink.pio)
 pico_generate_pio_header(pico-pio-multichannel-addressable-led ${CMAKE_CURRENT_LIST_DIR}/ws28xx-16ch.pio)
 
-# Modify the below lines to enable/disable output over UART/USB
+# no stdio: uart0 is the link to the ESP32, USB is not used in the field
 pico_enable_stdio_uart(pico-pio-multichannel-addressable-led 0)
-pico_enable_stdio_usb(pico-pio-multichannel-addressable-led 1)
+pico_enable_stdio_usb(pico-pio-multichannel-addressable-led 0)
 
 # Add the standard library to the build
 target_link_libraries(pico-pio-multichannel-addressable-led
@@ -63,6 +72,9 @@ target_link_libraries(pico-pio-multichannel-addressable-led
         hardware_pio
         hardware_dma
         hardware_gpio
+        hardware_uart
+        hardware_watchdog
+        pico_rand
         pico_multicore        )
 
 pico_add_extra_outputs(pico-pio-multichannel-addressable-led)
