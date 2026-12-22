@@ -8,12 +8,16 @@
 #include "hardware/watchdog.h"
 #include "hardware/structs/vreg_and_chip_reset.h"
 
+#include "hardware/sync.h"
+
 #include "config.h"
 #include "link_frame.h"
 #include "render.h"
+#include "fxvm.h"
 
 #define PROTO_VERSION 1
-#define FXB_VERSION   0      // no FX VM yet
+#define FXB_MAX_SIZE  16384          // the largest .fxb accepted (FX_BEGIN answer)
+#define FXVM_MAX_ALLOC (48 * 1024)   // the largest program in RAM (slots, steps, arrays); two can exist at a swap
 
 enum {
     MSG_PING = 0x01, MSG_OPS_GET = 0x02,
@@ -22,7 +26,8 @@ enum {
     MSG_STATUS = 0x30, MSG_STATS_RESET = 0x31,
     MSG_NAK = 0xFF,
 };
-enum { NAK_UNKNOWN_TYPE = 1, NAK_BAD_LENGTH = 2, NAK_BAD_INDEX = 8 };
+enum { NAK_UNKNOWN_TYPE = 1, NAK_BAD_LENGTH = 2, NAK_TOO_BIG = 3, NAK_BAD_OFFSET = 4, NAK_NO_TRANSFER = 5,
+       NAK_FXB_REJECTED = 6, NAK_CRC = 7, NAK_BAD_INDEX = 8 };
 enum { RESET_POWER_ON = 0, RESET_WATCHDOG = 1, RESET_RUN_PIN = 2, RESET_SWD = 3, RESET_UNKNOWN = 255 };
 
 // ---- receive: UART IRQ -> ring buffer ----
@@ -61,6 +66,32 @@ static uint16_t crcErrors = 0;
 static uint8_t  lastErr[4];       // code, section, record u16
 static uint32_t lastRxMs = 0;
 
+// ---- FX VM: the transfer that is going on, and the loaded program ----
+static fxvm_loader_t loader;
+static bool     xferActive = false;
+static uint32_t xferSize, xferCrc, xferNext;
+static uint8_t  effectLoaded = 0;   // an FXB was loaded since the boot (and FX_DEFAULT not sent after it)
+static uint32_t effectCrc = 0;
+static uint32_t opHash;
+
+// frees a program core1 has put aside (swapped out or stopped by the run guard)
+static void vm_reclaim(void) {
+    fxvm_prog_t* r = g_vmRetired;
+    if (r) { g_vmRetired = NULL; fxvm_free(r); }
+}
+
+// hands a program (NULL = the built-in effect) to core1, which swaps it in at its next frame
+static void vm_swap(fxvm_prog_t* p) {
+    while (g_vmReq) tight_loop_contents();   // a swap from the last request is not taken yet: at most one frame
+    vm_reclaim();
+    g_vmNext = p;
+    __dmb();
+    g_vmReq = 1;
+}
+
+// the program the params refer to: the one being swapped in, else the one that runs (NULL = the built-in effect)
+static fxvm_prog_t* vm_current(void) { return g_vmReq ? g_vmNext : g_vmActive; }
+
 uint32_t link_last_rx_ms(void) { return lastRxMs; }
 
 // ---- answer building ----
@@ -93,24 +124,106 @@ static void nak(uint8_t seq, uint8_t code, uint8_t section, uint16_t record) {
 static int32_t clamp32(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // ---- requests ----
+static void xfer_drop(void) {
+    if (xferActive) { fxvm_loader_abort(&loader); xferActive = false; }
+}
+
 static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
     const fx_effect_t* fx = g_effect;
+    fxvm_prog_t* vm = vm_current();
     ansLen = 0;
     switch (type) {
         case MSG_PING:
             if (n != 0) break;
-            put8(PROTO_VERSION); put8(FXB_VERSION); put8(FX_CHANNELS); put16(FX_LEDS_PER_CH);
-            put16(0); put32(0);                 // opCount, opHash: no FX VM yet
+            put8(PROTO_VERSION); put8(FXVM_VERSION); put8(FX_CHANNELS); put16(FX_LEDS_PER_CH);
+            put16(fxvm_op_count()); put32(opHash);
             put32(FW_VERSION); putstr(FW_NAME);
+            send_answer(type | 0x80, seq);
+            return;
+
+        case MSG_OPS_GET: {   // rows from `first` on, as many as fit; the next request starts after the last row
+            if (n != 2) break;
+            uint32_t first = get16(p), count = fxvm_op_count();
+            if (first >= count) { nak(seq, NAK_BAD_INDEX, 0, (uint16_t)first); return; }
+            put16(count);
+            int rowsAt = ansLen;
+            put8(0);
+            uint8_t rows = 0;
+            for (uint32_t i = first; i < count; i++) {
+                const fxvm_opdef_t* d = fxvm_op(i);
+                if (!d) continue;   // reserved rows are left out
+                if (ansLen + 6 + (int)strlen(d->name) + (int)strlen(d->sig) > LINK_MAX_PAYLOAD) break;
+                put8(i); put8(d->flags); put16(fxvm_op_fp(d->name, d->sig)); putstr(d->name); putstr(d->sig);
+                rows++;
+            }
+            ans[rowsAt] = rows;
+            send_answer(type | 0x80, seq);
+            return;
+        }
+
+        case MSG_FX_BEGIN: {
+            if (n != 8) break;
+            uint32_t size = get32(p);
+            xfer_drop();
+            if (size == 0 || size > FXB_MAX_SIZE) { nak(seq, NAK_TOO_BIG, 0, 0); return; }
+            fxvm_loader_begin(&loader, FX_LEDS_PER_CH, FX_CHANNELS, FXVM_MAX_ALLOC);
+            xferActive = true;
+            xferSize = size;
+            xferCrc = get32(p + 4);
+            xferNext = 0;
+            put32(FXB_MAX_SIZE);
+            send_answer(type | 0x80, seq);
+            return;
+        }
+        case MSG_FX_DATA: {
+            if (n < 4) break;
+            if (!xferActive) { nak(seq, NAK_NO_TRANSFER, 0, 0); return; }
+            uint32_t off = get32(p), len = (uint32_t)n - 4;
+            if (off != xferNext) { nak(seq, NAK_BAD_OFFSET, 0, (uint16_t)xferNext); return; }
+            if (off + len > xferSize) { nak(seq, NAK_BAD_LENGTH, 0, (uint16_t)n); return; }
+            uint8_t e = fxvm_loader_feed(&loader, p + 4, len);   // the checks run while the data arrives
+            if (e) { xferActive = false; nak(seq, NAK_FXB_REJECTED, e, loader.errRecord); return; }
+            xferNext += len;
+            put32(xferNext);
+            send_answer(type | 0x80, seq);
+            return;
+        }
+        case MSG_FX_END: {
+            if (n != 0) break;
+            if (!xferActive) { nak(seq, NAK_NO_TRANSFER, 0, 0); return; }
+            xferActive = false;
+            if (xferNext != xferSize) { fxvm_loader_abort(&loader); nak(seq, NAK_BAD_LENGTH, 0, (uint16_t)xferNext); return; }
+            fxvm_prog_t* prog = fxvm_loader_end(&loader);
+            if (!prog) { nak(seq, NAK_FXB_REJECTED, loader.err, loader.errRecord); return; }
+            if (prog->fileCrc != xferCrc) { fxvm_free(prog); nak(seq, NAK_CRC, 0, 0); return; }
+            vm_swap(prog);   // the old effect runs until core1 takes it
+            effectLoaded = 1;
+            effectCrc = prog->fileCrc;
+            put8(prog->nParam); putstr(prog->name);
+            send_answer(type | 0x80, seq);
+            return;
+        }
+        case MSG_FX_DEFAULT:
+            if (n != 0) break;
+            xfer_drop();
+            vm_swap(NULL);
+            effectLoaded = 0;
+            effectCrc = 0;
             send_answer(type | 0x80, seq);
             return;
 
         case MSG_PARAM_SET: {
             if (n != 5) break;
             uint8_t idx = p[0];
-            if (idx >= fx->nParam) { nak(seq, NAK_BAD_INDEX, 0, idx); return; }
-            int32_t v = clamp32((int32_t)get32(p + 1), fx->params[idx].min, fx->params[idx].max);
-            g_params[idx] = v;
+            int32_t v = (int32_t)get32(p + 1);
+            if (vm) {
+                if (idx >= vm->nParam) { nak(seq, NAK_BAD_INDEX, 0, idx); return; }
+                v = fxvm_param_set(vm, idx, v);
+            } else {
+                if (idx >= fx->nParam) { nak(seq, NAK_BAD_INDEX, 0, idx); return; }
+                v = clamp32(v, fx->params[idx].min, fx->params[idx].max);
+                g_params[idx] = v;
+            }
             put32((uint32_t)v);
             send_answer(type | 0x80, seq);
             return;
@@ -118,10 +231,17 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
         case MSG_PARAM_GET: {
             if (n != 1) break;
             uint8_t idx = p[0];
-            if (idx >= fx->nParam) { nak(seq, NAK_BAD_INDEX, 0, idx); return; }
-            put32((uint32_t)g_params[idx]);
-            put32((uint32_t)fx->params[idx].min); put32((uint32_t)fx->params[idx].max);
-            putstr(fx->params[idx].name);
+            if (vm) {
+                if (idx >= vm->nParam) { nak(seq, NAK_BAD_INDEX, 0, idx); return; }
+                const fxvm_param_t* d = &vm->params[idx];
+                put32((uint32_t)fxvm_param_get(vm, idx)); put32((uint32_t)d->min); put32((uint32_t)d->max);
+                putstr(d->name);
+            } else {
+                if (idx >= fx->nParam) { nak(seq, NAK_BAD_INDEX, 0, idx); return; }
+                put32((uint32_t)g_params[idx]);
+                put32((uint32_t)fx->params[idx].min); put32((uint32_t)fx->params[idx].max);
+                putstr(fx->params[idx].name);
+            }
             send_answer(type | 0x80, seq);
             return;
         }
@@ -141,9 +261,9 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
         case MSG_STATUS:
             if (n != 0) break;
             put16(bootId); put8(resetReason);
-            put8(0);                            // state: the built-in default effect
-            put8(0);                            // effectLoaded: no FXB (no FX VM yet)
-            put32(0);                           // effectCrc
+            put8(g_vmActive ? 1 : (g_guardTripped ? 2 : 0));   // state: default, effect, stopped by the run guard
+            put8(effectLoaded);
+            put32(effectCrc);
             put16(g_stats.frameUsAvg); put16(g_stats.frameUsMax); put8(g_stats.fps);
             put8(0);                            // limited (5.5.2, later)
             put8(g_settings.settingsSet);
@@ -187,6 +307,7 @@ static void on_frame(void) {
 }
 
 void link_poll(void) {
+    vm_reclaim();
     while (rxTail != rxHead) {
         uint8_t b = rxRing[rxTail];
         rxTail = (rxTail + 1) & (RX_RING_SIZE - 1);
@@ -214,6 +335,7 @@ static uint8_t read_reset_reason(void) {
 void link_init(void) {
     resetReason = read_reset_reason();
     bootId = (uint16_t)get_rand_32();
+    opHash = fxvm_op_hash();
 
     uart_init(LINK_UART, LINK_BAUD);
     gpio_set_function(LINK_TX_PIN, GPIO_FUNC_UART);

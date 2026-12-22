@@ -9,9 +9,10 @@ documents in the dalhalla-iot repo describe this:
 - `docs/FX_VM_SPEC.md`: the effect bytecode (FXB) and the RP2040 target.
 - `docs/FX_LINK_PROTOCOL.md`: the link between the ESP32 and the RP2040.
 
-**Status (first version):** the firmware runs a built-in rainbow under a fixed brightness cap. The link handles
-`PING`, `PARAM_SET`, `PARAM_GET`, `SETTINGS`, `STATUS` and `STATS_RESET`. Effect loading (the FX VM) comes later.
-The firmware builds, and its effect core is tested on a PC. It has not been run on hardware yet.
+**Status:** the firmware runs on hardware (16 × 100 LEDs): the built-in rainbow under a fixed brightness cap, the
+link (`PING`, `PARAM_SET`, `PARAM_GET`, `SETTINGS`, `STATUS`, `STATS_RESET`), and firmware updates over SWD from the
+ESP32. New and not yet run on hardware: the FX VM, which loads effects (FXB programs) sent by the ESP32
+(`FX_BEGIN`, `FX_DATA`, `FX_END`, `FX_DEFAULT`, `OPS_GET`). It is tested on a PC.
 
 ## Pins
 
@@ -63,9 +64,47 @@ You can set these with `PARAM_SET` (index in brackets):
 | 3 | sat | 255 | 0..255 | saturation |
 | 4 | val | 255 | 0..255 | value, applied before the brightness cap |
 
+## FX VM
+
+`fxvm.c` loads and runs FXB effect programs (`docs/FX_VM_SPEC.md` in dalhalla-iot). It is plain C without Pico SDK
+code; the same three files (`fxvm.h`, `fxvm.c`, `fxvm_tables.h`) are in dalhalla-iot `src/DALHAL/FX`, keep both
+copies the same.
+
+- **Loading (core0, `link.c`):** the ESP32 sends the `.fxb` in pieces. The loader checks every record as it arrives
+  and makes one allocation (at most 48 KB). After `FX_END` and the CRC check, core1 swaps the new program in between
+  two frames. The old effect runs until then, and goes on running when a load fails.
+- **Running (core1, `render.c`):** `frame` once, then `pixel` for every LED of every strand. The last frame is kept
+  for the `prev` op (two RGB buffers).
+- **Run guard:** a program that needs more than half the frame time for 8 frames in a row is stopped. The built-in
+  rainbow then runs at a quarter of the brightness, and `STATUS` reports state 2.
+- **No storage:** after a reboot the built-in rainbow runs until the ESP32 sends the effect again.
+- **Test effects:** `test/mkfxb.c` writes `rainbow.fxb` (the built-in rainbow as FXB, bit exact), `sparkle.fxb`
+  and `bad.fxb` (must be rejected) until the compiler in the web UI exists.
+
 ## Build
 
 Use the Raspberry Pi Pico VS Code extension (SDK 2.2.0, toolchain 14_2_Rel1), as before. Then flash the `.uf2`.
+
+### Flash over WiFi through DALHAL
+
+When the RP2040 is wired to the SWD_BRIDGE of a DALHAL device, flash it without a probe or USB cable. Set the
+device in `dalhal.json` (in this folder):
+
+```json
+{ "host": "192.168.50.29", "swd": "swd" }
+```
+
+`swd` is the uid of the SWD_BRIDGE; it can be left out when the device has only one. Then run the VS Code task
+**Flash via DALHAL** (Terminal → Run Task). It builds, uploads the `.uf2` to the device and flashes it, and shows the
+result. **Probe via DALHAL** only reads the IDs of the RP2040 (a wiring test). From a terminal:
+
+```
+python tools/dalhal_flash.py build/pico-pio-multichannel-addressable-led.uf2
+python tools/dalhal_flash.py --probe
+```
+
+Only the Python standard library is needed. `tools/dalhal_flash.py` is a copy of `dalhalla-iot/tools/dalhal_flash.py`
+(keep them identical).
 
 PC test of the effect core, the bit rotation and the link framing:
 
@@ -73,4 +112,8 @@ PC test of the effect core, the bit rotation and the link framing:
 cd test
 gcc -O2 -I.. -o host_test host_test.c ../fx_core.c ../link_frame.c
 ./host_test
+gcc -O2 -Wall -I.. -o fxvm_test fxvm_test.c ../fxvm.c ../fx_core.c
+./fxvm_test
+gcc -O2 -I.. -o mkfxb mkfxb.c ../fxvm.c
+./mkfxb <folder>
 ```

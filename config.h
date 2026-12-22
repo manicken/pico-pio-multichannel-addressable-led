@@ -44,6 +44,6 @@
 
 // ---- firmware ----
 #define FW_NAME              "dalhal-fx-rp2040"
-#define FW_VERSION           0x00000100u   // 0.1.0 as major<<16 | minor<<8 | patch
+#define FW_VERSION           0x00000200u   // 0.2.0 as major<<16 | minor<<8 | patch
 #define STATUS_LED_PIN       25            // Pico on-board LED
 #define WATCHDOG_MS          3000

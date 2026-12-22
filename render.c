@@ -1,6 +1,7 @@
 #include "render.h"
 
 #include "pico/stdlib.h"
+#include "hardware/sync.h"   // __dmb
 #include "config.h"
 #include "ws_out.h"
 
@@ -9,7 +10,15 @@ render_stats_t    g_stats;
 volatile int32_t  g_params[FX_MAX_PARAMS];
 const fx_effect_t* volatile g_effect = &fx_rainbow;
 
-static uint8_t rgb[FX_CHANNELS * FX_LEDS_PER_CH * 3];   // the last frame, before brightness (prev frame later)
+fxvm_prog_t* volatile g_vmNext = NULL;
+volatile uint8_t      g_vmReq = 0;
+fxvm_prog_t* volatile g_vmActive = NULL;
+fxvm_prog_t* volatile g_vmRetired = NULL;
+volatile uint8_t      g_guardTripped = 0;
+
+// two RGB buffers before brightness: the frame being rendered and the last one (the prev op of the FX VM)
+static uint8_t rgbBuf[2][FX_CHANNELS * FX_LEDS_PER_CH * 3];
+#define GUARD_FRAMES 8   // frames in a row over half the frame time (FX_VM_SPEC.md 5.7)
 static const uint8_t color_order[3] = FX_COLOR_ORDER;
 static volatile uint8_t stats_reset_req = 0;
 
@@ -30,6 +39,7 @@ static uint32_t current_scale(void) {
     uint32_t b = g_settings.brightness, m = g_settings.maxBrightness;
     if (b > m) b = m;
     if (b > FX_MAX_BRIGHTNESS_HARD) b = FX_MAX_BRIGHTNESS_HARD;
+    if (g_guardTripped) b >>= 2;   // the run guard stopped a program: the default effect, dimmed
     return b;
 }
 
@@ -42,6 +52,7 @@ void render_core1_main(void) {
     uint64_t start = time_us_64(), last = start, next = start;
     uint64_t secStart = start;
     uint32_t secFrames = 0, avg = 0;
+    uint32_t cur = 0, guardCount = 0;
 
     while (true) {
         uint32_t fps = g_settings.fps;
@@ -54,13 +65,40 @@ void render_core1_main(void) {
         next += period;
         if ((int64_t)(now - next) > 0) next = now + period;   // late (e.g. stopped in the debugger): no catch up
 
-        const fx_effect_t* fx = g_effect;
-        for (uint32_t i = 0; i < FX_MAX_PARAMS; i++) p[i] = g_params[i];
+        // a new program from core0 (or back to the built-in effect)
+        if (g_vmReq) {
+            fxvm_prog_t* old = g_vmActive;
+            g_vmActive = g_vmNext;
+            g_vmNext = NULL;
+            if (old) g_vmRetired = old;   // core0 made sure the slot is free
+            g_guardTripped = 0;
+            guardCount = 0;
+            start = now;                  // T counts from the start of the effect
+            __dmb();
+            g_vmReq = 0;
+        }
+
         s.T = (int32_t)((now - start) / 1000);
         s.DT = (int32_t)((now - last) / 1000);
         last = now;
-
-        fx_render(fx, &s, p, rgb);
+        uint8_t* rgb = rgbBuf[cur];
+        fxvm_prog_t* vm = g_vmActive;
+        if (vm) {
+            fxvm_render(vm, FX_LEDS_PER_CH, FX_CHANNELS, s.T, s.DT, rgbBuf[cur ^ 1], rgb);
+            uint32_t vmUs = (uint32_t)(time_us_64() - now);
+            guardCount = vmUs > period / 2 ? guardCount + 1 : 0;
+            if (guardCount >= GUARD_FRAMES && g_vmRetired == NULL) {   // too slow: stop it (FX_VM_SPEC.md 9.1)
+                g_vmActive = NULL;
+                g_vmRetired = vm;
+                g_guardTripped = 1;
+                guardCount = 0;
+            }
+        } else {
+            const fx_effect_t* fx = g_effect;
+            for (uint32_t i = 0; i < FX_MAX_PARAMS; i++) p[i] = g_params[i];
+            fx_render(fx, &s, p, rgb);
+        }
+        cur ^= 1;
         uint32_t scale = current_scale();
         uint32_t used = (uint32_t)(time_us_64() - now);
 

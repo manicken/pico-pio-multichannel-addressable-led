@@ -55,6 +55,27 @@
             }
         },
         {
+            // builds, then flashes over WiFi through the SWD_BRIDGE of a DALHAL device (settings: dalhal.json)
+            "label": "Flash via DALHAL",
+            "type": "process",
+            "command": "python",
+            "args": ["${workspaceFolder}/tools/dalhal_flash.py", "${command:raspberry-pi-pico.launchTargetPath}"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "dependsOn": "Compile Project",
+            "presentation": { "reveal": "always", "panel": "dedicated" },
+            "problemMatcher": []
+        },
+        {
+            // reads the IDs of the RP2040 over SWD (is the wiring OK?), the target keeps running
+            "label": "Probe via DALHAL",
+            "type": "process",
+            "command": "python",
+            "args": ["${workspaceFolder}/tools/dalhal_flash.py", "--probe"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "presentation": { "reveal": "always", "panel": "dedicated" },
+            "problemMatcher": []
+        },
+        {
             "label": "Rescue Reset",
             "type": "process",
             "command": "${userHome}/.pico-sdk/openocd/0.12.0+dev/openocd.exe",

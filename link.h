@@ -1,6 +1,6 @@
 // The FX link to the ESP32 on core0 (dalhalla-iot docs/FX_LINK_PROTOCOL.md).
-// Implemented: PING, PARAM_SET, PARAM_GET, SETTINGS, STATUS, STATS_RESET. The FX_* load messages, OPS_GET,
-// POWER and TEST answer NAK unknown_type until the FX VM is built.
+// Implemented: PING, OPS_GET, FX_BEGIN/DATA/END/DEFAULT (the FX VM, fxvm.h), PARAM_SET, PARAM_GET, SETTINGS,
+// STATUS, STATS_RESET. POWER and TEST (FX_LINK_PROTOCOL.md 5.5.2) answer NAK unknown_type.
 #pragma once
 
 #include <stdint.h>

@@ -38,6 +38,7 @@ pico_sdk_init()
 add_executable(pico-pio-multichannel-addressable-led
         pico-pio-multichannel-addressable-led.c
         fx_core.c
+        fxvm.c
         render.c
         ws_out.c
         link.c
@@ -48,7 +49,7 @@ add_executable(pico-pio-multichannel-addressable-led
 pico_set_binary_type(pico-pio-multichannel-addressable-led copy_to_ram)
 
 pico_set_program_name(pico-pio-multichannel-addressable-led "pico-pio-multichannel-addressable-led")
-pico_set_program_version(pico-pio-multichannel-addressable-led "0.1")
+pico_set_program_version(pico-pio-multichannel-addressable-led "0.2")
 
 # Generate PIO header
 pico_generate_pio_header(pico-pio-multichannel-addressable-led ${CMAKE_CURRENT_LIST_DIR}/ws28xx-16ch.pio)
