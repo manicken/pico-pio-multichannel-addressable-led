@@ -52,5 +52,9 @@ void fx_render(const fx_effect_t* fx, fx_slots_t* s, const int32_t* params, uint
 // RGB buffer to the PIO bitplanes (the bit rotation), with the brightness scale (0..255) applied.
 // For every LED and every color byte in `order` (MSB first) 8 bit times; one bit time is a 16 bit word with bit c
 // = channel c, and two bit times are packed in one 32 bit word (the first one in the low half).
-// out must hold nLeds * 3 * 4 words. Exactly 16 channels.
-void fx_bitplanes16(const uint8_t* rgb, uint32_t nLeds, uint32_t scale, const uint8_t order[3], uint32_t* out);
+// rgb holds nLog LEDs per channel (what the effect rendered), the strands have nPhys (out: nPhys * 3 * 4 words).
+// The wiring: the first `skip` LEDs of a strand (from the RP2040) stay dark, the effect gets the rest; reverse =
+// the effect's i = 0 is the far end of the strand (fed from the ground, i = 0 still the top). nLog = nPhys - skip.
+// Exactly 16 channels.
+void fx_bitplanes16(const uint8_t* rgb, uint32_t nLog, uint32_t nPhys, uint32_t skip, uint32_t reverse,
+                    uint32_t scale, const uint8_t order[3], uint32_t* out);

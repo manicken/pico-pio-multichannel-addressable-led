@@ -245,16 +245,20 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
             send_answer(type | 0x80, seq);
             return;
         }
-        case MSG_SETTINGS: {
-            if (n != 4) break;
+        case MSG_SETTINGS: {   // 4 bytes, or 6: + skip u16 (the wiring; flags bit 1 = reverse)
+            if (n != 4 && n != 6) break;
             uint8_t maxB = p[1] > FX_MAX_BRIGHTNESS_HARD ? FX_MAX_BRIGHTNESS_HARD : p[1];
             uint8_t fps = p[2] < 1 ? 1 : (p[2] > FX_MAX_FPS ? FX_MAX_FPS : p[2]);
             g_settings.maxBrightness = maxB;
             g_settings.brightness = p[0];
             g_settings.fps = fps;
-            g_settings.flags = p[3] & 0x01;
+            uint16_t skip = n == 6 ? (uint16_t)(p[4] | (p[5] << 8)) : 0;
+            if (skip > FX_LEDS_PER_CH - 1) skip = FX_LEDS_PER_CH - 1;
+            g_settings.skip = skip;
+            g_settings.flags = p[3] & 0x03;
             g_settings.settingsSet = 1;
             put8(g_settings.brightness); put8(g_settings.maxBrightness); put8(g_settings.fps); put8(g_settings.flags);
+            if (n == 6) put16(g_settings.skip);
             send_answer(type | 0x80, seq);
             return;
         }

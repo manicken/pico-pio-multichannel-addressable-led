@@ -37,16 +37,34 @@ int main(void) {
     uint32_t scales[] = {255, 0, 32, 55, 128};
     for (int t = 0; t < 5; t++) {
         for (size_t i = 0; i < sizeof(rgb); i++) rgb[i] = (uint8_t)rand();
-        fx_bitplanes16(rgb, NLEDS, scales[t], grb, fast);
+        fx_bitplanes16(rgb, NLEDS, NLEDS, 0, 0, scales[t], grb, fast);
         ref_bitplanes(rgb, scales[t], grb, ref);
         CHECK(memcmp(fast, ref, sizeof(fast)) == 0, "bitplanes differ at scale %u", scales[t]);
     }
     // one bit set: channel 5, LED 0, green MSB -> first word, low half, bit 5
     memset(rgb, 0, sizeof(rgb));
     rgb[(5 * NLEDS + 0) * 3 + 1] = 0x80;
-    fx_bitplanes16(rgb, NLEDS, 255, grb, fast);
+    fx_bitplanes16(rgb, NLEDS, NLEDS, 0, 0, 255, grb, fast);
     CHECK(fast[0] == (1u << 5), "single bit: word0 = %08x", fast[0]);
     for (int i = 1; i < NLEDS * 12; i++) CHECK(fast[i] == 0, "single bit: word %d = %08x", i, fast[i]);
+
+    // the wiring: skip 30, the effect renders 70 LEDs; its LED 0 = strand LED 30, reversed = strand LED 99
+    {
+        const uint32_t SKIP = 30, NL = NLEDS - SKIP;
+        memset(rgb, 0, sizeof(rgb));
+        rgb[(5 * NL + 0) * 3 + 1] = 0x80;        // channel 5, effect LED 0, green MSB
+        rgb[(6 * NL + NL - 1) * 3 + 1] = 0x80;   // channel 6, effect LED 69
+        fx_bitplanes16(rgb, NL, NLEDS, SKIP, 0, 255, grb, fast);
+        for (int i = 0; i < NLEDS * 12; i++) {
+            uint32_t want = i == (int)SKIP * 12 ? (1u << 5) : (i == (NLEDS - 1) * 12 ? (1u << 6) : 0);
+            CHECK(fast[i] == want, "skip: word %d = %08x, want %08x", i, fast[i], want);
+        }
+        fx_bitplanes16(rgb, NL, NLEDS, SKIP, 1, 255, grb, fast);
+        for (int i = 0; i < NLEDS * 12; i++) {
+            uint32_t want = i == (NLEDS - 1) * 12 ? (1u << 5) : (i == (int)SKIP * 12 ? (1u << 6) : 0);
+            CHECK(fast[i] == want, "skip+reverse: word %d = %08x, want %08x", i, fast[i], want);
+        }
+    }
 
     // HSV corners
     uint8_t c[3];

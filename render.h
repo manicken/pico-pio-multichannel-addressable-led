@@ -16,7 +16,8 @@ typedef struct {
     volatile uint8_t brightness;      // 0..255
     volatile uint8_t maxBrightness;   // the cap, never above FX_MAX_BRIGHTNESS_HARD
     volatile uint8_t fps;             // 1..FX_MAX_FPS
-    volatile uint8_t flags;           // bit 0: output on
+    volatile uint8_t flags;           // bit 0: output on, bit 1: reverse (the wiring, fx_bitplanes16)
+    volatile uint16_t skip;           // the first LEDs of every strand kept dark (the wiring), < FX_LEDS_PER_CH
     volatile uint8_t settingsSet;     // 0 = the built-in defaults since the boot
 } render_settings_t;
 

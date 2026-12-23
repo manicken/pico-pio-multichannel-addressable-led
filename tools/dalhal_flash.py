@@ -124,7 +124,7 @@ class WebSocket:
         return b[0] & 0x0F, bool(b[0] & 0x80), payload
 
     def recv(self, timeout):
-        """the next message as (is_binary, text), or None after timeout seconds"""
+        """the next message as (is_binary, payload bytes), or None after timeout seconds"""
         end = time.time() + timeout
         while True:
             f = self._frame()
@@ -143,7 +143,7 @@ class WebSocket:
                 else:
                     continue
                 if fin:
-                    return self.frag_op == 2, self.frag.decode("utf-8", "replace")
+                    return self.frag_op == 2, self.frag
                 continue
             left = end - time.time()
             if left <= 0:
@@ -165,41 +165,56 @@ class WebSocket:
 
 
 class Device:
-    """the WebSocket API of DALHAL: a command answers with a binary (JSON) message between start/end_chunked; log
-    lines and broadcasts (e.g. swd_flash) come as text messages in between"""
+    """the WebSocket API of DALHAL (docs/API.md): every command gets a request id, {"type":"cmd","id":n}; its
+    answers are blocks start_chunked .. end_chunked (text frames with "id":n) around binary frames with the prefix
+    byte n, then {"type":"done","id":n}. Log lines (id 0) and broadcasts (e.g. swd_flash) come in between."""
 
     def __init__(self, cfg):
         self.cfg = cfg
         self.ws = WebSocket(cfg["_host"], cfg["_port"])
-        self.events = []  # log lines / broadcasts that came while waiting for an answer
-        self.stack = []   # open start_chunked .. end_chunked blocks (they nest: a log line inside an answer)
+        self.events = []   # log lines / broadcasts that came while waiting for an answer
+        self.blocks = {}   # request id -> data of the open block
+        self.my_id = None  # the request id of the command that waits for its answer
 
     def _message(self, timeout):
-        """the next whole message: ("answer", text) or ("event", text), None after timeout seconds.
-        A block start_chunked .. end_chunked can come in many frames (a large answer); its end tells what it was
-        ("log entry" = a log line, else the answer to a command)."""
+        """the next whole message: ("answer", text) or ("event", text), None after timeout seconds"""
         end = time.time() + timeout
         while True:
             m = self.ws.recv(max(0.0, end - time.time()))
             if m is None:
                 return None
-            _, text = m
-            if text.startswith('{"type":"start_chunked"'):
-                self.stack.append([])
+            binary, payload = m
+            if binary:
+                if payload:
+                    self.blocks.setdefault(payload[0], []).append(payload[1:])
                 continue
-            if text.startswith('{"type":"end_chunked"'):
-                parts = self.stack.pop() if self.stack else []
-                try:
-                    tag = json.loads(text).get("tag", "")
-                except ValueError:
-                    tag = ""
-                return ("event" if tag == "log entry" else "answer"), "".join(parts)
-            if self.stack:
-                self.stack[-1].append(text)
+            text = payload.decode("utf-8", "replace")
+            try:
+                j = json.loads(text)
+            except ValueError:
+                j = None
+            if not isinstance(j, dict):
+                return "event", text
+            t, rid = j.get("type"), j.get("id")
+            if t == "cmd":
+                if j.get("error"):
+                    return "answer", json.dumps({"error": j["error"]})
+                self.my_id = rid
                 continue
+            if t == "done":
+                continue
+            if t == "start_chunked":
+                self.blocks[rid] = []
+                continue
+            if t == "end_chunked":
+                data = b"".join(self.blocks.pop(rid, [])).decode("utf-8", "replace")
+                if rid is not None and rid != 0 and rid == self.my_id and j.get("tag") != "log entry":
+                    return "answer", data
+                return "event", data
             return "event", text  # a broadcast (e.g. swd_flash) or a short status text
 
     def cmd(self, command, timeout=10):
+        self.my_id = None
         self.ws.send(command)
         end = time.time() + timeout
         while time.time() < end:

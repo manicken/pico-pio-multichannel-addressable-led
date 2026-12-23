@@ -84,11 +84,17 @@ static inline void transpose8(const uint8_t a[8], uint8_t b[8]) {
     b[4] = (uint8_t)(y >> 24); b[5] = (uint8_t)(y >> 16); b[6] = (uint8_t)(y >> 8); b[7] = (uint8_t)y;
 }
 
-void fx_bitplanes16(const uint8_t* rgb, uint32_t nLeds, uint32_t scale, const uint8_t order[3], uint32_t* out) {
-    const uint32_t stride = nLeds * 3;   // from one channel to the next
+void fx_bitplanes16(const uint8_t* rgb, uint32_t nLog, uint32_t nPhys, uint32_t skip, uint32_t reverse,
+                    uint32_t scale, const uint8_t order[3], uint32_t* out) {
+    const uint32_t stride = nLog * 3;    // from one channel to the next
     const uint32_t mul = scale + 1;      // (v * mul) >> 8: 255 keeps v, 0 gives 0
     uint8_t lo[8], hi[8], blo[8], bhi[8];
-    for (uint32_t i = 0; i < nLeds; i++) {
+    for (uint32_t j = 0; j < nPhys; j++) {   // j = the LED on the strand, i = the LED of the effect
+        const uint32_t i = reverse ? nPhys - 1 - j : j - skip;
+        if (j < skip || i >= nLog) {     // dark
+            for (uint32_t w = 0; w < 12; w++) *out++ = 0;
+            continue;
+        }
         for (uint32_t k = 0; k < 3; k++) {
             const uint8_t* p = rgb + i * 3 + order[k];
             // row r = channel 7 - r, so that channel c lands on bit c of every column

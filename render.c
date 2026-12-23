@@ -27,6 +27,7 @@ void render_init(void) {
     g_settings.maxBrightness = FX_DEFAULT_MAX_BRIGHTNESS;
     g_settings.fps = FX_DEFAULT_FPS;
     g_settings.flags = 1;
+    g_settings.skip = 0;
     g_settings.settingsSet = 0;
     const fx_effect_t* fx = g_effect;
     for (uint32_t i = 0; i < FX_MAX_PARAMS; i++) g_params[i] = i < fx->nParam ? fx->params[i].def : 0;
@@ -45,7 +46,7 @@ static uint32_t current_scale(void) {
 
 void render_core1_main(void) {
     fx_slots_t s = {0};
-    s.N = FX_LEDS_PER_CH;
+    s.N = FX_LEDS_PER_CH;   // per frame: minus the skipped LEDs
     s.NC = FX_CHANNELS;
     int32_t p[FX_MAX_PARAMS];
 
@@ -78,13 +79,19 @@ void render_core1_main(void) {
             g_vmReq = 0;
         }
 
+        // the wiring: the effect renders the LEDs after the skipped ones (read once, used for the whole frame)
+        uint32_t skip = g_settings.skip;
+        if (skip > FX_LEDS_PER_CH - 1) skip = FX_LEDS_PER_CH - 1;
+        const uint32_t reverse = (g_settings.flags >> 1) & 1;
+        s.N = (int32_t)(FX_LEDS_PER_CH - skip);
+
         s.T = (int32_t)((now - start) / 1000);
         s.DT = (int32_t)((now - last) / 1000);
         last = now;
         uint8_t* rgb = rgbBuf[cur];
         fxvm_prog_t* vm = g_vmActive;
         if (vm) {
-            fxvm_render(vm, FX_LEDS_PER_CH, FX_CHANNELS, s.T, s.DT, rgbBuf[cur ^ 1], rgb);
+            fxvm_render(vm, s.N, FX_CHANNELS, s.T, s.DT, rgbBuf[cur ^ 1], rgb);
             uint32_t vmUs = (uint32_t)(time_us_64() - now);
             guardCount = vmUs > period / 2 ? guardCount + 1 : 0;
             if (guardCount >= GUARD_FRAMES && g_vmRetired == NULL) {   // too slow: stop it (FX_VM_SPEC.md 9.1)
@@ -104,7 +111,7 @@ void render_core1_main(void) {
 
         uint32_t* out = ws_out_back();           // may wait for the last frame to be swapped in, not counted
         uint64_t t1 = time_us_64();
-        fx_bitplanes16(rgb, FX_LEDS_PER_CH, scale, color_order, out);
+        fx_bitplanes16(rgb, (uint32_t)s.N, FX_LEDS_PER_CH, skip, reverse, scale, color_order, out);
         ws_out_submit();
         used += (uint32_t)(time_us_64() - t1);
 
