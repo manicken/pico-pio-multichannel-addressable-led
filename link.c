@@ -245,7 +245,7 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
             send_answer(type | 0x80, seq);
             return;
         }
-        case MSG_SETTINGS: {   // 4 bytes, or 6 + k: + skip u16 (the wiring; flags bit 1 = reverse) + k byte orders
+        case MSG_SETTINGS: {   // 4 bytes, or 6 + k: + skip u16 (the wiring; flags bit 1 = reverse, bit 2 = APA106 timing) + k byte orders
             // (FX_ORDER_* of channel 0..k-1, k <= 16; the channels after them FX_DEFAULT_COLOR_ORDER)
             if (n != 4 && (n < 6 || n > 6 + 16)) break;
             uint8_t maxB = p[1] > FX_MAX_BRIGHTNESS_HARD ? FX_MAX_BRIGHTNESS_HARD : p[1];
@@ -260,7 +260,7 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
                 const uint8_t o = 6 + c < n ? p[6 + c] : FX_DEFAULT_COLOR_ORDER;
                 g_settings.order[c] = o < FX_ORDER_COUNT ? o : FX_DEFAULT_COLOR_ORDER;
             }
-            g_settings.flags = p[3] & 0x03;
+            g_settings.flags = p[3] & 0x07;   // bit 0 on, bit 1 reverse, bit 2 APA106 timing (ws_out_set_timing)
             g_settings.settingsSet = 1;
             put8(g_settings.brightness); put8(g_settings.maxBrightness); put8(g_settings.fps); put8(g_settings.flags);
             if (n >= 6) put16(g_settings.skip);

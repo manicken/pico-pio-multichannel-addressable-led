@@ -15,6 +15,20 @@ static volatile uint32_t pending = 0;   // 1 = the back buffer is filled, swap a
 #ifdef WS_DEBUG_FRAME_PIN
 static bool frame_pin_state = false;
 #endif
+// the two PIO programs (the bit timings), both in the instruction memory: switched at the latch
+static uint offsets[2];
+static pio_sm_config configs[2];
+static volatile uint32_t timingWanted = WS_DEFAULT_TIMING, timingUsed = WS_TIMING_WS2812;
+
+static void use_timing(uint32_t t) {
+    pio_sm_set_enabled(WS_PIO, WS_PIO_SM, false);
+    pio_sm_init(WS_PIO, WS_PIO_SM, offsets[t], &configs[t]);   // FIFOs cleared, PC at the program start
+    pio_sm_set_enabled(WS_PIO, WS_PIO_SM, true);
+    timingUsed = t;
+}
+
+void ws_out_set_timing(uint32_t timing) { timingWanted = timing ? WS_TIMING_APA106 : WS_TIMING_WS2812; }
+uint32_t ws_out_timing(void) { return timingUsed; }
 
 // runs WS_LATCH_US after the DMA is done (timer IRQ, core0): the strips have latched, start the next frame
 static int64_t latch_cb(alarm_id_t id, void* user_data) {
@@ -28,6 +42,7 @@ static int64_t latch_cb(alarm_id_t id, void* user_data) {
         gpio_put(WS_DEBUG_FRAME_PIN, frame_pin_state);
 #endif
     }
+    if (timingWanted != timingUsed) use_timing(timingWanted);   // the SM is idle (stalled at pull) since the latch
     dma_channel_set_read_addr(WS_DMA_CH, buffers[front], true);
     return 0;
 }
@@ -59,9 +74,13 @@ void ws_out_init(void) {
 
     pio_clear_instruction_memory(WS_PIO);
     float clkdiv = (float)clock_get_hz(clk_sys) / (float)(WS_BIT_HZ * WS_PIO_CYCLES_PER_BIT);
-    uint offset = pio_add_program(WS_PIO, &ws28xx_16ch_program);
-    ws28xx_16ch_program_init(WS_PIO, WS_PIO_SM, offset, WS_FIRST_PIN, clkdiv);
-    pio_sm_set_enabled(WS_PIO, WS_PIO_SM, true);
+    offsets[WS_TIMING_WS2812] = pio_add_program(WS_PIO, &ws28xx_16ch_program);
+    offsets[WS_TIMING_APA106] = pio_add_program(WS_PIO, &ws28xx_16ch_apa106_program);
+    configs[WS_TIMING_WS2812] = ws28xx_16ch_out_config(ws28xx_16ch_program_get_default_config(offsets[WS_TIMING_WS2812]), WS_FIRST_PIN, clkdiv);
+    configs[WS_TIMING_APA106] = ws28xx_16ch_out_config(ws28xx_16ch_apa106_program_get_default_config(offsets[WS_TIMING_APA106]),
+                                                       WS_FIRST_PIN, (float)clock_get_hz(clk_sys) / (float)WS_APA106_PIO_HZ);
+    ws28xx_16ch_program_init(WS_PIO, WS_PIO_SM, offsets[WS_TIMING_WS2812], WS_FIRST_PIN, clkdiv);   // the GPIOs
+    use_timing(timingWanted);
 
 #ifdef WS_DEBUG_PIXEL_PIN
     uint dbg = pio_add_program(WS_PIO, &ws28xx_16ch_pixel_trigger_debug_program);

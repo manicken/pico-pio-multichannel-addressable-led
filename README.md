@@ -59,6 +59,18 @@ per strand in `SETTINGS` (DALHAL cfg `"colorOrder"`). It is applied where the bi
 (`fx_bitplanes16`), so every effect works in r, g, b. `FX_DEFAULT_COLOR_ORDER` in `config.h` (0 = GRB) is the order
 from boot, and for every strand the ESP32 does not name.
 
+## Bit timing
+
+All 16 strands share one PIO state machine, so the bit timing is the same for all of them. `ws28xx-16ch.pio` has
+two programs, both loaded at boot:
+
+- `ws28xx_16ch`: WS2812 (800 kHz), a 1-bit high 0.75 µs.
+- `ws28xx_16ch_apa106`: APA106 / PT9823 (5/8 mm LEDs), PIO at 10 MHz, a 0-bit high 0.4 µs and a 1-bit high 1.4 µs
+  (datasheet 0.35 / 1.36 µs).
+
+The ESP32 chooses with `SETTINGS` flags bit 2 (DALHAL cfg `"timing"`). The state machine switches program at the
+next latch, while the output is idle. `WS_DEFAULT_TIMING` in `config.h` is the timing from boot.
+
 ## Rainbow parameters
 
 You can set these with `PARAM_SET` (index in brackets):

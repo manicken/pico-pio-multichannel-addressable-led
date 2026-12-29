@@ -26,6 +26,15 @@
 .wrap
 
 % c-sdk {
+// the out pins, shift and clock of the WS28xx programs (ws28xx_16ch and ws28xx_16ch_apa106 share them)
+static inline pio_sm_config ws28xx_16ch_out_config(pio_sm_config c, uint base_pin, float clkdiv) {
+    sm_config_set_out_pins(&c, base_pin, 16);
+    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_sideset(&c, 0, false, false);
+    sm_config_set_clkdiv(&c, clkdiv);
+    return c;
+}
+
 void ws28xx_16ch_program_init(PIO pio, uint sm, uint offset, uint base_pin, float clkdiv) {
     // Init GPIOs
     for (int i = 0; i < 16; i++)
@@ -57,6 +66,31 @@ void ws28xx_16ch_program_init(PIO pio, uint sm, uint offset, uint base_pin, floa
     pio_sm_init(pio, sm, offset, &c);
 }
 %}
+
+.program ws28xx_16ch_apa106
+
+;========================================================
+; The same with the timing of APA106 / PT9823 (5/8 mm through-hole LEDs):
+; datasheet T0H 0.35 us, T1H 1.36 us, T0L 1.36 us, T1L 0.35 us (+-0.15). The PIO runs at 10 MHz (0.1 us per
+; cycle): '0' high 0.4 us, '1' high 1.4 us, '0' low 1.4 us, '1' low 0.4..0.6 us (the pull/out between the bits)
+;========================================================
+.define A1 4        ; high time for '0' (cycles)
+.define A2 10       ; then high for '1' / low for '0'
+.define A3 4        ; low at the end
+
+.wrap_target
+    pull
+    out x, 16
+    mov pins, !null    [A1-1]
+    mov pins, x        [A2-1]
+    mov pins, null     [A3-2]
+
+    out x, 16
+    mov pins, !null    [A1-1]
+    mov pins, x        [A2-1]
+    mov pins, null     [A3-2]
+    irq set 0
+.wrap
 
 .program ws28xx_16ch_pixel_trigger_debug
 

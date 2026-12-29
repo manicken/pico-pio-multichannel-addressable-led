@@ -25,7 +25,7 @@ void render_init(void) {
     g_settings.brightness = 255;
     g_settings.maxBrightness = FX_DEFAULT_MAX_BRIGHTNESS;
     g_settings.fps = FX_DEFAULT_FPS;
-    g_settings.flags = 1;
+    g_settings.flags = 1 | (WS_DEFAULT_TIMING ? 4 : 0);
     g_settings.skip = 0;
     for (uint32_t c = 0; c < 16; c++) g_settings.order[c] = FX_DEFAULT_COLOR_ORDER;
     g_settings.settingsSet = 0;
@@ -118,6 +118,7 @@ void render_core1_main(void) {
         }
         fx_bitplanes16(rgb, (uint32_t)s.N, FX_LEDS_PER_CH, skip, reverse, scale, order, out);
         ws_out_submit();
+        ws_out_set_timing((g_settings.flags >> 2) & 1);   // applied at the next latch
         used += (uint32_t)(time_us_64() - t1);
 
         // stats

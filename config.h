@@ -27,6 +27,10 @@
 #define WS_FIRST_PIN         0       // GPIO 0..15
 #define WS_BIT_HZ            800000  // 800 kHz strips
 #define WS_PIO_CYCLES_PER_BIT 10     // ws28xx-16ch.pio: 10 PIO cycles per bit
+// the bit timing from the boot until the ESP32 sends SETTINGS (flags bit 2), for all 16 channels (one PIO program):
+// 0 = WS2812 (800 kHz, program ws28xx_16ch), 1 = APA106 / PT9823 (T1H 1.36 us, program ws28xx_16ch_apa106)
+#define WS_DEFAULT_TIMING    0
+#define WS_APA106_PIO_HZ     10000000  // ws28xx_16ch_apa106: 0.1 us per PIO cycle
 // low time after a frame: WS2812B V5 needs > 280 us (older parts 50 us)
 #define WS_LATCH_US          320
 

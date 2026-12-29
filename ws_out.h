@@ -13,3 +13,7 @@ void ws_out_init(void);
 uint32_t* ws_out_back(void);
 // The back buffer is filled: show it from the next latch.
 void ws_out_submit(void);
+// The bit timing (WS_TIMING_*): the PIO program changes between two frames (at the latch, the output is idle).
+enum { WS_TIMING_WS2812 = 0, WS_TIMING_APA106 = 1 };
+void ws_out_set_timing(uint32_t timing);
+uint32_t ws_out_timing(void);   // the one in use
