@@ -11,6 +11,7 @@
 #include "hardware/sync.h"
 
 #include "config.h"
+#include "ws_out.h"   // the output stats (STATUS)
 #include "link_frame.h"
 #include "render.h"
 #include "fxvm.h"
@@ -280,12 +281,15 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
             put16(crcErrors);
             for (int i = 0; i < 4; i++) put8(lastErr[i]);
             put32(to_ms_since_boot(get_absolute_time()) / 1000);
+            put32(ws_out_stalls());             // frames where the PIO ran out of data mid-frame (glitch)
+            put32(ws_out_frames());             // frames sent out since the boot / STATS_RESET
             send_answer(type | 0x80, seq);
             return;
 
         case MSG_STATS_RESET:
             if (n != 0) break;
             render_stats_reset();
+            ws_out_stats_reset();
             crcErrors = 0;
             memset(lastErr, 0, sizeof(lastErr));
             send_answer(type | 0x80, seq);

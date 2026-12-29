@@ -17,3 +17,8 @@ void ws_out_submit(void);
 enum { WS_TIMING_WS2812 = 0, WS_TIMING_APA106 = 1 };
 void ws_out_set_timing(uint32_t timing);
 uint32_t ws_out_timing(void);   // the one in use
+// Stats: frames sent out (the front buffer, repeats too), and frames where the PIO ran out of data before the DMA
+// was done (TXSTALL: the output stopped mid-frame, LEDs may latch there = a glitch). Reset with ws_out_stats_reset.
+uint32_t ws_out_frames(void);
+uint32_t ws_out_stalls(void);
+void ws_out_stats_reset(void);

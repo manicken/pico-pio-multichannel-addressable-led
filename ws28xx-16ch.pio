@@ -32,6 +32,7 @@ static inline pio_sm_config ws28xx_16ch_out_config(pio_sm_config c, uint base_pi
     sm_config_set_out_shift(&c, true, false, 32);
     sm_config_set_sideset(&c, 0, false, false);
     sm_config_set_clkdiv(&c, clkdiv);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);   // 8 words in the TX FIFO (no RX): ~22 us of margin for the DMA
     return c;
 }
 
