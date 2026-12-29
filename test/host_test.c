@@ -13,12 +13,12 @@ static uint8_t rgb[NCH * NLEDS * 3];
 static uint32_t fast[NLEDS * 3 * 4], ref[NLEDS * 3 * 4];
 
 // the plain definition: bit time j of byte k of LED i = bit (7 - j) of every channel's byte
-static void ref_bitplanes(const uint8_t* src, uint32_t scale, const uint8_t order[3], uint32_t* out) {
+static void ref_bitplanes(const uint8_t* src, uint32_t scale, const uint8_t* const order[16], uint32_t* out) {
     for (int i = 0; i < NLEDS; i++)
         for (int k = 0; k < 3; k++) {
             uint16_t plane[8] = {0};
             for (int c = 0; c < NCH; c++) {
-                uint32_t v = (src[(c * NLEDS + i) * 3 + order[k]] * (scale + 1)) >> 8;
+                uint32_t v = (src[(c * NLEDS + i) * 3 + order[c][k]] * (scale + 1)) >> 8;
                 for (int j = 0; j < 8; j++)
                     if (v & (0x80u >> j)) plane[j] |= (uint16_t)(1u << c);
             }
@@ -30,7 +30,8 @@ static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 
 int main(void) {
-    const uint8_t grb[3] = {1, 0, 2};
+    const uint8_t* grb[16];   // every channel GRB (WS2812)
+    for (int c = 0; c < NCH; c++) grb[c] = fx_color_orders[FX_ORDER_GRB];
 
     // bit rotation: random data, several scales
     srand(1);
@@ -64,6 +65,24 @@ int main(void) {
             uint32_t want = i == (NLEDS - 1) * 12 ? (1u << 5) : (i == (int)SKIP * 12 ? (1u << 6) : 0);
             CHECK(fast[i] == want, "skip+reverse: word %d = %08x, want %08x", i, fast[i], want);
         }
+    }
+
+    // a byte order per channel: random data against the plain definition, every order on some channel
+    {
+        const uint8_t* mixed[16];
+        for (int c = 0; c < NCH; c++) mixed[c] = fx_color_orders[c % FX_ORDER_COUNT];
+        for (size_t i = 0; i < sizeof(rgb); i++) rgb[i] = (uint8_t)rand();
+        fx_bitplanes16(rgb, NLEDS, NLEDS, 0, 0, 255, mixed, fast);
+        ref_bitplanes(rgb, 255, mixed, ref);
+        CHECK(memcmp(fast, ref, sizeof(fast)) == 0, "bitplanes differ with mixed orders");
+        // pure red on channel 2 (RBG) and channel 0 (GRB): red is the first byte of RBG, the second of GRB
+        memset(rgb, 0, sizeof(rgb));
+        rgb[(0 * NLEDS) * 3 + 0] = 0x80;   // channel 0, LED 0, red MSB
+        rgb[(2 * NLEDS) * 3 + 0] = 0x80;   // channel 2, LED 0, red MSB
+        fx_bitplanes16(rgb, NLEDS, NLEDS, 0, 0, 255, mixed, fast);
+        // byte 0 = words 0..3, byte 1 = words 4..7: the MSB is the low half of the first word of a byte
+        CHECK(fast[0] == (1u << 2), "RBG red: byte 0 word 0 = %08x", fast[0]);
+        CHECK(fast[4] == (1u << 0), "GRB red: byte 1 word 0 = %08x", fast[4]);
     }
 
     // HSV corners

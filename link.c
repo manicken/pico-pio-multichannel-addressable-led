@@ -245,20 +245,26 @@ static void handle(uint8_t type, uint8_t seq, const uint8_t* p, int n) {
             send_answer(type | 0x80, seq);
             return;
         }
-        case MSG_SETTINGS: {   // 4 bytes, or 6: + skip u16 (the wiring; flags bit 1 = reverse)
-            if (n != 4 && n != 6) break;
+        case MSG_SETTINGS: {   // 4 bytes, or 6 + k: + skip u16 (the wiring; flags bit 1 = reverse) + k byte orders
+            // (FX_ORDER_* of channel 0..k-1, k <= 16; the channels after them FX_DEFAULT_COLOR_ORDER)
+            if (n != 4 && (n < 6 || n > 6 + 16)) break;
             uint8_t maxB = p[1] > FX_MAX_BRIGHTNESS_HARD ? FX_MAX_BRIGHTNESS_HARD : p[1];
             uint8_t fps = p[2] < 1 ? 1 : (p[2] > FX_MAX_FPS ? FX_MAX_FPS : p[2]);
             g_settings.maxBrightness = maxB;
             g_settings.brightness = p[0];
             g_settings.fps = fps;
-            uint16_t skip = n == 6 ? (uint16_t)(p[4] | (p[5] << 8)) : 0;
+            uint16_t skip = n >= 6 ? (uint16_t)(p[4] | (p[5] << 8)) : 0;
             if (skip > FX_LEDS_PER_CH - 1) skip = FX_LEDS_PER_CH - 1;
             g_settings.skip = skip;
+            for (uint32_t c = 0; c < 16; c++) {
+                const uint8_t o = 6 + c < n ? p[6 + c] : FX_DEFAULT_COLOR_ORDER;
+                g_settings.order[c] = o < FX_ORDER_COUNT ? o : FX_DEFAULT_COLOR_ORDER;
+            }
             g_settings.flags = p[3] & 0x03;
             g_settings.settingsSet = 1;
             put8(g_settings.brightness); put8(g_settings.maxBrightness); put8(g_settings.fps); put8(g_settings.flags);
-            if (n == 6) put16(g_settings.skip);
+            if (n >= 6) put16(g_settings.skip);
+            for (uint32_t c = 0; 6 + c < n; c++) put8(g_settings.order[c]);   // the orders as applied
             send_answer(type | 0x80, seq);
             return;
         }

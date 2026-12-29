@@ -52,6 +52,13 @@ control the cap:
 The output value of each color is `value × min(brightness, maxBrightness, HARD) / 255`. To choose the cap, compare
 with the original controller.
 
+## Color order (LED type)
+
+Each strand has its own byte order: GRB (WS2812, the default), RGB, RBG, GBR, BRG or BGR. The ESP32 sends the order
+per strand in `SETTINGS` (DALHAL cfg `"colorOrder"`). It is applied where the bit planes are built
+(`fx_bitplanes16`), so every effect works in r, g, b. `FX_DEFAULT_COLOR_ORDER` in `config.h` (0 = GRB) is the order
+from boot, and for every strand the ESP32 does not name.
+
 ## Rainbow parameters
 
 You can set these with `PARAM_SET` (index in brackets):

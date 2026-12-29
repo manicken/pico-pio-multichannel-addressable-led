@@ -5,8 +5,9 @@
 #define FX_CHANNELS          16      // strands, one GPIO each (PIO out pins, consecutive)
 #define FX_LEDS_PER_CH       100     // LEDs per strand
 #define FX_BYTES_PER_LED     3       // RGB strips
-// the order the strips want the bytes in: WS2812(B) = GRB (0 = R, 1 = G, 2 = B)
-#define FX_COLOR_ORDER       {1, 0, 2}
+// the byte order of the strips until the ESP32 sends SETTINGS with orders (and for the channels it sends none
+// for): an FX_ORDER_* code of fx_core.h, 0 = GRB (WS2812(B)). Per channel from the DALHAL cfg ("colorOrder").
+#define FX_DEFAULT_COLOR_ORDER  0
 
 // ---- brightness cap (FX_LINK_PROTOCOL.md 5.5.1) ----
 // The strands are never run at full brightness: the wiring and the supplies would not take it.

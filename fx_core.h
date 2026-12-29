@@ -49,12 +49,19 @@ static inline int32_t fx_clamp255(int32_t x) { return x < 0 ? 0 : (x > 255 ? 255
 // Runs one frame of an effect into rgb (channel major: rgb[(c * N + i) * 3 + 0..2] = R, G, B).
 void fx_render(const fx_effect_t* fx, fx_slots_t* s, const int32_t* params, uint8_t* rgb);
 
+// The byte order a strand wants (the LED type, the wiring; never the effect): a code per channel.
+// fx_color_orders[code] = the three color indexes (0 = R, 1 = G, 2 = B) in the order they are sent.
+// 0 must stay GRB: the default of WS2812(B) and of a SETTINGS without orders.
+enum { FX_ORDER_GRB = 0, FX_ORDER_RGB, FX_ORDER_RBG, FX_ORDER_GBR, FX_ORDER_BRG, FX_ORDER_BGR, FX_ORDER_COUNT };
+extern const uint8_t fx_color_orders[FX_ORDER_COUNT][3];
+
 // RGB buffer to the PIO bitplanes (the bit rotation), with the brightness scale (0..255) applied.
-// For every LED and every color byte in `order` (MSB first) 8 bit times; one bit time is a 16 bit word with bit c
-// = channel c, and two bit times are packed in one 32 bit word (the first one in the low half).
+// For every LED and every color byte in the order of its channel (order[c], MSB first) 8 bit times; one bit time
+// is a 16 bit word with bit c = channel c, and two bit times are packed in one 32 bit word (the first one in the
+// low half). order[c] points to a row of fx_color_orders (channels with different LED types on one RP2040).
 // rgb holds nLog LEDs per channel (what the effect rendered), the strands have nPhys (out: nPhys * 3 * 4 words).
 // The wiring: the first `skip` LEDs of a strand (from the RP2040) stay dark, the effect gets the rest; reverse =
 // the effect's i = 0 is the far end of the strand (fed from the ground, i = 0 still the top). nLog = nPhys - skip.
 // Exactly 16 channels.
 void fx_bitplanes16(const uint8_t* rgb, uint32_t nLog, uint32_t nPhys, uint32_t skip, uint32_t reverse,
-                    uint32_t scale, const uint8_t order[3], uint32_t* out);
+                    uint32_t scale, const uint8_t* const order[16], uint32_t* out);

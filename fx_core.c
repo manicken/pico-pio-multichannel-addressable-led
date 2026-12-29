@@ -84,8 +84,17 @@ static inline void transpose8(const uint8_t a[8], uint8_t b[8]) {
     b[4] = (uint8_t)(y >> 24); b[5] = (uint8_t)(y >> 16); b[6] = (uint8_t)(y >> 8); b[7] = (uint8_t)y;
 }
 
+const uint8_t fx_color_orders[FX_ORDER_COUNT][3] = {
+    {1, 0, 2},   // GRB: WS2812(B), SK6812
+    {0, 1, 2},   // RGB
+    {0, 2, 1},   // RBG
+    {1, 2, 0},   // GBR
+    {2, 0, 1},   // BRG
+    {2, 1, 0},   // BGR
+};
+
 void fx_bitplanes16(const uint8_t* rgb, uint32_t nLog, uint32_t nPhys, uint32_t skip, uint32_t reverse,
-                    uint32_t scale, const uint8_t order[3], uint32_t* out) {
+                    uint32_t scale, const uint8_t* const order[16], uint32_t* out) {
     const uint32_t stride = nLog * 3;    // from one channel to the next
     const uint32_t mul = scale + 1;      // (v * mul) >> 8: 255 keeps v, 0 gives 0
     uint8_t lo[8], hi[8], blo[8], bhi[8];
@@ -95,12 +104,13 @@ void fx_bitplanes16(const uint8_t* rgb, uint32_t nLog, uint32_t nPhys, uint32_t 
             for (uint32_t w = 0; w < 12; w++) *out++ = 0;
             continue;
         }
+        const uint8_t* p = rgb + i * 3;
         for (uint32_t k = 0; k < 3; k++) {
-            const uint8_t* p = rgb + i * 3 + order[k];
-            // row r = channel 7 - r, so that channel c lands on bit c of every column
+            // row r = channel 7 - r, so that channel c lands on bit c of every column; byte k of a channel is the
+            // color its LED type wants k-th
             for (uint32_t r = 0; r < 8; r++) {
-                lo[r] = (uint8_t)((p[(7 - r) * stride] * mul) >> 8);
-                hi[r] = (uint8_t)((p[(15 - r) * stride] * mul) >> 8);
+                lo[r] = (uint8_t)((p[(7 - r) * stride + order[7 - r][k]] * mul) >> 8);
+                hi[r] = (uint8_t)((p[(15 - r) * stride + order[15 - r][k]] * mul) >> 8);
             }
             transpose8(lo, blo);
             transpose8(hi, bhi);

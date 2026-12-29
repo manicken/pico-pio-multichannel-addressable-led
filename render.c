@@ -19,7 +19,6 @@ volatile uint8_t      g_guardTripped = 0;
 // two RGB buffers before brightness: the frame being rendered and the last one (the prev op of the FX VM)
 static uint8_t rgbBuf[2][FX_CHANNELS * FX_LEDS_PER_CH * 3];
 #define GUARD_FRAMES 8   // frames in a row over half the frame time (FX_VM_SPEC.md 5.7)
-static const uint8_t color_order[3] = FX_COLOR_ORDER;
 static volatile uint8_t stats_reset_req = 0;
 
 void render_init(void) {
@@ -28,6 +27,7 @@ void render_init(void) {
     g_settings.fps = FX_DEFAULT_FPS;
     g_settings.flags = 1;
     g_settings.skip = 0;
+    for (uint32_t c = 0; c < 16; c++) g_settings.order[c] = FX_DEFAULT_COLOR_ORDER;
     g_settings.settingsSet = 0;
     const fx_effect_t* fx = g_effect;
     for (uint32_t i = 0; i < FX_MAX_PARAMS; i++) g_params[i] = i < fx->nParam ? fx->params[i].def : 0;
@@ -111,7 +111,12 @@ void render_core1_main(void) {
 
         uint32_t* out = ws_out_back();           // may wait for the last frame to be swapped in, not counted
         uint64_t t1 = time_us_64();
-        fx_bitplanes16(rgb, (uint32_t)s.N, FX_LEDS_PER_CH, skip, reverse, scale, color_order, out);
+        const uint8_t* order[16];                // read once per frame (core0 may change it meanwhile)
+        for (uint32_t c = 0; c < 16; c++) {
+            const uint8_t o = g_settings.order[c];
+            order[c] = fx_color_orders[o < FX_ORDER_COUNT ? o : FX_ORDER_GRB];
+        }
+        fx_bitplanes16(rgb, (uint32_t)s.N, FX_LEDS_PER_CH, skip, reverse, scale, order, out);
         ws_out_submit();
         used += (uint32_t)(time_us_64() - t1);
 

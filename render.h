@@ -18,6 +18,7 @@ typedef struct {
     volatile uint8_t fps;             // 1..FX_MAX_FPS
     volatile uint8_t flags;           // bit 0: output on, bit 1: reverse (the wiring, fx_bitplanes16)
     volatile uint16_t skip;           // the first LEDs of every strand kept dark (the wiring), < FX_LEDS_PER_CH
+    volatile uint8_t order[16];       // the byte order of every strand (the LED type): FX_ORDER_* of fx_core.h
     volatile uint8_t settingsSet;     // 0 = the built-in defaults since the boot
 } render_settings_t;
 
